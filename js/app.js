@@ -12,13 +12,14 @@ const S = {
   choisi: null,          // id de l'élément ouvert dans le panneau
   liens: [],
   occupe: false,
+  filtre: "tout",        // tout | jour | retard | tache | delegation | idee | note
 };
 
 const TYPES = {
-  tache: { groupe: "Tâches", nom: "Tâche", icone: "✓" },
-  delegation: { groupe: "En attente des autres", nom: "Retour attendu", icone: "⏳" },
-  idee: { groupe: "Idées", nom: "Idée", icone: "💡" },
-  note: { groupe: "Notes", nom: "Note", icone: "📝" },
+  tache: { groupe: "Tâches", court: "Tâches", nom: "Tâche", icone: "✓", couleur: "var(--t-tache)" },
+  delegation: { groupe: "En attente des autres", court: "Attente", nom: "Retour attendu", icone: "⏳", couleur: "var(--t-delegation)" },
+  idee: { groupe: "Idées", court: "Idées", nom: "Idée", icone: "💡", couleur: "var(--t-idee)" },
+  note: { groupe: "Notes", court: "Notes", nom: "Note", icone: "📝", couleur: "var(--t-note)" },
 };
 const STATUTS = { ouvert: "en cours", a_completer: "à compléter", fait: "fait", abandonne: "abandonné", reporte: "reporté" };
 const PRIORITES = { haute: 1, normale: 2, basse: 3 };
@@ -34,6 +35,21 @@ const jourLisible = (iso) => new Intl.DateTimeFormat("fr-FR", { weekday: "long",
   .format(new Date(iso + "T00:00:00Z"));
 const jourCourt = (horodatage) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Brussels" })
   .format(new Date(horodatage));
+const estOuvert = (e) => ["ouvert", "a_completer"].includes(e.statut);
+const enRetard = (e) => estOuvert(e) && e.echeance && e.echeance < aujourdhui();
+const pourAujourdhui = (e) => estOuvert(e) && e.echeance === aujourdhui();
+function quand(iso) {
+  const ecart = Math.round((Date.parse(iso) - Date.parse(aujourdhui())) / 86400000);
+  if (ecart === 0) return "aujourd'hui";
+  if (ecart === -1) return "hier";
+  if (ecart === 1) return "demain";
+  return new Intl.DateTimeFormat("fr-FR", { weekday: ecart > 1 && ecart < 7 ? "long" : undefined, day: "numeric", month: "short", timeZone: "UTC" })
+    .format(new Date(iso + "T00:00:00Z"));
+}
+function prochainLundi() {
+  const j = new Date(aujourdhui() + "T00:00:00Z").getUTCDay(); // 0 = dimanche
+  return plusJours(aujourdhui(), ((8 - j) % 7) || 7);
+}
 const personnes = (e) => (e.liens ?? []).map((l) => l.personne?.nom).filter(Boolean);
 
 let minuterie;
@@ -87,16 +103,17 @@ function afficher() {
   const focus = document.activeElement?.id;
   app.innerHTML = `
     <header class="entete">
-      <h1>C-Note${D.demo ? ' <span class="badge">démo</span>' : ""}</h1>
-      <input id="recherche" class="recherche" type="search" placeholder="Chercher : titre, projet, personne" value="${echapper(S.recherche)}">
-      <button data-action="question">Question</button>
-      <button data-action="recap">Récap</button>
+      <div class="marque"><img src="icons/icon-192.png" alt="">C-Note${D.demo ? ' <span class="badge">démo</span>' : ""}</div>
+      <input id="recherche" class="recherche" type="search" placeholder="Titre, projet, personne" value="${echapper(S.recherche)}">
+      <button data-action="question"><span class="ic">💬</span>Question</button>
+      <button data-action="recap"><span class="ic">☀️</span>Récap</button>
       <span class="espace"></span>
-      <label class="note"><input type="checkbox" data-action="historique" ${S.historique ? "checked" : ""} style="width:auto"> Terminés (60 jours)</label>
+      <label class="note"><input type="checkbox" data-action="historique" ${S.historique ? "checked" : ""} style="width:auto;accent-color:var(--accent)"> Terminés (60 jours)</label>
       <button class="lien" data-action="deconnecter">Se déconnecter</button>
     </header>
     <div class="colonnes">
       <section>
+        ${S.historique ? "" : enTete()}
         ${S.historique ? "" : `
         <div class="saisie">
           <form data-form="ajouter">
@@ -118,6 +135,7 @@ function afficher() {
 function ecranConnexion() {
   return `
     <div class="connexion">
+      <img src="icons/icon-192.png" alt="">
       <h1>C-Note</h1>
       <p class="note">Entre l'e-mail ajouté dans les Réglages de l'app iPhone : tu recevras un lien de connexion.</p>
       <form data-form="connexion">
@@ -136,49 +154,84 @@ function filtrer(liste) {
   });
 }
 
+function enTete() {
+  const date = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Brussels" }).format(new Date());
+  const heure = +new Intl.DateTimeFormat("fr-FR", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/Brussels" }).format(new Date());
+  const ouverts = S.elements.filter(estOuvert);
+  const compteur = (filtre, n, libelle, couleur) =>
+    `<button class="compteur ${S.filtre === filtre ? "actif" : ""}" style="--c:${couleur}" data-filtre="${filtre}"><b>${n}</b><span>${libelle}</span></button>`;
+  const pastille = (filtre, nom, couleur = "var(--accent)") =>
+    `<button class="pastille ${S.filtre === filtre ? "actif" : ""}" style="--c:${couleur}" data-filtre="${filtre}">${nom}</button>`;
+  return `
+    <div class="bonjour">
+      <div class="date">${date.charAt(0).toUpperCase() + date.slice(1)}</div>
+      <h2>${heure >= 18 || heure < 5 ? "Bonsoir" : "Bonjour"}</h2>
+    </div>
+    <div class="compteurs">
+      ${compteur("jour", ouverts.filter(pourAujourdhui).length, "aujourd'hui", "var(--accent)")}
+      ${compteur("retard", ouverts.filter(enRetard).length, "en retard", "var(--rouge)")}
+      ${compteur("delegation", ouverts.filter((e) => e.type === "delegation").length, "attendus", "var(--t-delegation)")}
+    </div>
+    <div class="pastilles">
+      ${pastille("tout", "Tout")}
+      ${Object.entries(TYPES).map(([type, t]) => pastille(type, t.court, t.couleur)).join("")}
+    </div>`;
+}
+
 function listeGroupes() {
   const els = filtrer(S.elements);
   const blocs = [];
   if (S.historique) {
     blocs.push(groupe("Terminés et abandonnés", els));
+  } else if (S.filtre === "jour") {
+    blocs.push(groupe("Pour aujourd'hui", els.filter(pourAujourdhui), "var(--accent)"));
+  } else if (S.filtre === "retard") {
+    blocs.push(groupe("En retard", els.filter(enRetard), "var(--rouge)"));
+  } else if (TYPES[S.filtre]) {
+    blocs.push(groupe(TYPES[S.filtre].groupe, els.filter((e) => e.type === S.filtre), TYPES[S.filtre].couleur));
   } else {
-    blocs.push(groupe("À compléter", els.filter((e) => e.statut === "a_completer")));
+    const urgents = els.filter((e) => e.statut === "ouvert" && (enRetard(e) || pourAujourdhui(e)));
+    const vus = new Set(urgents.map((e) => e.id));
+    blocs.push(groupe("À traiter aujourd'hui", urgents, "var(--rouge)"));
+    blocs.push(groupe("À compléter", els.filter((e) => e.statut === "a_completer"), "var(--accent)"));
     for (const [type, t] of Object.entries(TYPES)) {
-      blocs.push(groupe(t.groupe, els.filter((e) => e.type === type && e.statut !== "a_completer")));
+      blocs.push(groupe(t.groupe, els.filter((e) => e.type === type && e.statut !== "a_completer" && !vus.has(e.id)), t.couleur));
     }
   }
   const html = blocs.join("");
   if (html) return html + (S.recherche ? boutonHistorique() : "");
   if (S.recherche) return `<p class="vide">Rien ne correspond.</p>${boutonHistorique()}`;
+  if (S.filtre !== "tout" && !S.historique) return `<p class="vide">Rien ici pour l'instant. 🎉</p>`;
   return `<p class="vide">${S.historique ? "Rien de terminé ces 60 derniers jours." : "Rien en cours. Écris une première note ci-dessus."}</p>`;
 }
 
 const boutonHistorique = () =>
   `<p class="vide"><button data-action="chercher-partout">Demander à Claude dans tout l'historique</button></p>`;
 
-function groupe(titre, liste) {
+function groupe(titre, liste, couleur = "var(--doux)") {
   if (!liste.length) return "";
-  return `<div class="groupe"><h2>${echapper(titre)} (${liste.length})</h2><div class="liste">${liste.map(ligne).join("")}</div></div>`;
+  return `<div class="groupe"><h2 style="--c:${couleur}">${echapper(titre)} <small>${liste.length}</small></h2><div class="liste">${liste.map(ligne).join("")}</div></div>`;
 }
 
 function ligne(e) {
-  const ferme = !["ouvert", "a_completer"].includes(e.statut);
+  const ferme = !estOuvert(e);
   const morceaux = [];
   if (e.echeance) {
-    const retard = !ferme && e.echeance < aujourdhui();
-    morceaux.push(`<span class="${retard ? "retard" : ""}">${jourLisible(e.echeance)}${e.echeance_heure ? " à " + e.echeance_heure.slice(0, 5) : ""}</span>`);
+    const classe = enRetard(e) ? "retard" : pourAujourdhui(e) ? "jour" : "";
+    morceaux.push(`<span class="quand ${classe}">📅 ${quand(e.echeance)}${e.echeance_heure ? " à " + e.echeance_heure.slice(0, 5) : ""}</span>`);
   }
   if (e.projet?.nom) morceaux.push(echapper(e.projet.nom));
   if (personnes(e).length) morceaux.push(echapper(personnes(e).join(", ")));
   if (ferme) morceaux.push(STATUTS[e.statut]);
   if (S.historique) morceaux.unshift(TYPES[e.type].nom);
   return `
-    <div class="ligne ${S.choisi === e.id ? "choisie" : ""} ${ferme ? "statut-ferme" : ""}" data-ouvrir="${e.id}">
+    <div class="ligne ${S.choisi === e.id ? "choisie" : ""} ${ferme ? "statut-ferme" : ""}" style="--c:${TYPES[e.type].couleur}" data-ouvrir="${e.id}">
       ${ferme ? "" : `<button class="coche" title="${e.type === "delegation" ? "Retour reçu" : "C'est fait"}" data-fait="${e.id}"></button>`}
       <div class="corps">
-        <div class="titre">${e.priorite === 1 ? '<span class="prio">!</span>' : ""}${echapper(e.titre)}</div>
+        <div class="titre">${echapper(e.titre)}</div>
         ${morceaux.length ? `<div class="details">${morceaux.join(" · ")}</div>` : ""}
       </div>
+      ${e.priorite === 1 && !ferme ? '<span class="drapeau" title="Priorité haute">⚑</span>' : ""}
     </div>`;
 }
 
@@ -190,40 +243,48 @@ function panneau() {
     return `<p class="note">Choisis un élément pour le modifier.<br><br>
       Raccourcis : <b>/</b> chercher · <b>N</b> nouvelle note.</p>`;
   }
-  const ferme = !["ouvert", "a_completer"].includes(e.statut);
+  const ferme = !estOuvert(e);
+  const t = TYPES[e.type];
+  const dates = [["Aujourd'hui", aujourdhui()], ["Demain", plusJours(aujourdhui(), 1)], ["Lundi", prochainLundi()],
+    ["+1 semaine", plusJours(aujourdhui(), 7)], ["Sans date", ""]];
+  const prio = [[1, "⚑ Haute", "var(--rouge)"], [2, "Normale", "var(--doux)"], [3, "↓ Basse", "var(--t-delegation)"]];
   return `
-    <h3>${TYPES[e.type].icone} ${TYPES[e.type].nom} · ${STATUTS[e.statut]}</h3>
+    <span class="etiquette" style="--c:${t.couleur}">${t.nom}</span>
+    ${e.statut !== "ouvert" ? `<span class="etiquette" style="--c:var(--doux)">${STATUTS[e.statut]}</span>` : ""}
     <form data-form="fiche">
-      <label class="champ"><span>Titre</span><input name="titre" value="${echapper(e.titre)}" required></label>
-      <label class="champ"><span>Détails</span><textarea name="description" rows="3">${echapper(e.description)}</textarea></label>
+      <input class="titre-fiche" name="titre" value="${echapper(e.titre)}" required aria-label="Titre">
+      <textarea name="description" rows="2" placeholder="Détails">${echapper(e.description)}</textarea>
+      ${e.projet?.nom || personnes(e).length ? `<p class="note">👥 ${[e.projet?.nom, ...personnes(e)].filter(Boolean).map(echapper).join(" · ")}</p>` : ""}
+      <h3>Échéance <span class="note" style="font-weight:400" id="echeance-lue">${e.echeance ? quand(e.echeance) : "aucune"}</span></h3>
+      <div class="rangee segment" style="margin-bottom:8px">
+        ${dates.map(([n, v]) => `<button type="button" data-date="${v}" class="${(e.echeance ?? "") === v ? "actif" : ""}">${n}</button>`).join("")}
+      </div>
       <div class="rangee">
-        <label class="champ"><span>Échéance</span><input name="echeance" type="date" value="${e.echeance ?? ""}"></label>
-        <label class="champ"><span>Heure</span><input name="heure" type="time" value="${e.echeance_heure?.slice(0, 5) ?? ""}"></label>
+        <input name="echeance" type="date" value="${e.echeance ?? ""}" style="width:auto">
+        <input name="heure" type="time" value="${e.echeance_heure?.slice(0, 5) ?? ""}" style="width:auto">
       </div>
-      <div class="champ"><span>Priorité</span>
-        <div class="segment">
-          ${[[1, "Haute"], [2, "Normale"], [3, "Basse"]].map(([v, n]) =>
-            `<button type="button" data-priorite="${v}" class="${e.priorite === v ? "actif" : ""}">${n}</button>`).join("")}
-        </div>
-        <input type="hidden" name="priorite" value="${e.priorite}">
+      <h3>Priorité</h3>
+      <div class="rangee segment">
+        ${prio.map(([v, n, c]) => `<button type="button" data-priorite="${v}" style="--c:${c}" class="${e.priorite === v ? "actif" : ""}">${n}</button>`).join("")}
       </div>
-      ${e.projet?.nom || personnes(e).length ? `<p class="note">${[e.projet?.nom && "Projet : " + echapper(e.projet.nom),
-        personnes(e).length && "Avec : " + echapper(personnes(e).join(", "))].filter(Boolean).join(" · ")}</p>` : ""}
-      <div class="rangee"><button class="principal" type="submit">Enregistrer</button></div>
+      <input type="hidden" name="priorite" value="${e.priorite}">
+      <div class="rangee" style="margin-top:16px"><button class="principal" type="submit">Enregistrer</button></div>
     </form>
+    ${e.type === "idee" && !ferme ? `
+      <hr class="separateur">
+      <button class="principal grand" data-action="decouper">✨ Transformer en tâches</button>
+      <p class="note">Claude propose des tâches ; tu choisis lesquelles garder.</p>` : ""}
     <hr class="separateur">
-    <div class="rangee">
+    <div class="rangee pleine">
       ${ferme ? `<button data-statut="ouvert">Rouvrir</button>` : `
-        <button data-statut="fait">${e.type === "delegation" ? "Retour reçu" : "C'est fait"}</button>
-        <button data-action="demain">Demain</button>
-        ${e.type === "idee" ? `<button data-action="decouper">Transformer en tâches</button>` : ""}
-        <button class="danger" data-statut="abandonne">Abandonner</button>`}
+        <button class="vert" data-statut="fait">✓ ${e.type === "delegation" ? "Retour reçu" : "C'est fait"}</button>
+        <button class="danger" data-statut="abandonne">✕ Abandonner</button>`}
     </div>
     ${S.liens.length ? `<hr class="separateur"><h3>Liens</h3><div class="liens">${S.liens.map((l) => {
       const autre = l.source.id === e.id ? l.cible : l.source;
       const nature = l.nature === "issue_de" ? (l.source.id === e.id ? "Tâche issue de cette idée" : "Issue de l'idée")
         : l.nature === "doublon_fusionne" ? "Fusionné" : "Lié";
-      return `<a data-ouvrir="${autre.id}">${TYPES[autre.type].icone} ${echapper(autre.titre)}
+      return `<a data-ouvrir="${autre.id}"><span class="etiquette" style="--c:${TYPES[autre.type].couleur}">${TYPES[autre.type].nom}</span> ${echapper(autre.titre)}
         <small> · ${nature}${autre.statut !== "ouvert" ? " · " + STATUTS[autre.statut] : ""}</small></a>`;
     }).join("")}</div>` : ""}
     <p class="note" style="margin-top:16px">Noté le ${jourCourt(e.cree_le)}</p>`;
@@ -289,7 +350,7 @@ function afficherCapture() {
       <label class="titre"><input type="checkbox" data-garder="${i}" ${capture.choix[i].garder ? "checked" : ""}>
         ${TYPES[e.type].icone} ${echapper(e.titre)}</label>
       <div class="note">${echapper(e.resume_vocal)}</div>
-      ${e.manquants.length ? `<div class="note" style="color:var(--orange)">Manque : ${e.manquants.join(", ")} → sera « à compléter »</div>` : ""}
+      ${e.manquants.length ? `<div class="note" style="color:var(--accent)">Manque : ${e.manquants.join(", ")} → sera « à compléter »</div>` : ""}
       ${e.similaire ? `
         <div class="doublon">Ça ressemble à « ${echapper(e.similaire.titre)} » (noté le ${jourCourt(e.similaire.cree_le)}).<br>
           ${[["fusionner", "Fusionner"], ["relier", "Relier"], ["separer", "Garder séparé"]].map(([v, n]) =>
@@ -421,7 +482,7 @@ async function enregistrerTaches() {
 // --- Événements -------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
-  const c = ev.target.closest("[data-action],[data-ouvrir],[data-fait],[data-statut],[data-priorite],[data-idee]");
+  const c = ev.target.closest("[data-action],[data-ouvrir],[data-fait],[data-statut],[data-priorite],[data-idee],[data-filtre],[data-date]");
   if (!c) return;
   const e = S.elements.find((x) => x.id === S.choisi) ?? S.fiche;
 
@@ -437,6 +498,19 @@ document.addEventListener("click", async (ev) => {
     if (fenetre().open) fermerFenetre();
     if (S.historique && !S.elements.some((x) => x.id === c.dataset.ouvrir)) S.fiche = null;
     await ouvrir(c.dataset.ouvrir);
+    return;
+  }
+  if (c.dataset.filtre) {
+    S.filtre = S.filtre === c.dataset.filtre && c.dataset.filtre !== "tout" ? "tout" : c.dataset.filtre;
+    afficher();
+    return;
+  }
+  if (c.dataset.date !== undefined) {
+    const form = c.closest("form");
+    form.echeance.value = c.dataset.date;
+    if (!c.dataset.date) form.heure.value = "";
+    form.querySelectorAll("[data-date]").forEach((b) => b.classList.toggle("actif", b === c));
+    $("#echeance-lue").textContent = c.dataset.date ? quand(c.dataset.date) : "aucune";
     return;
   }
   if (c.dataset.priorite) {
@@ -478,6 +552,10 @@ document.addEventListener("click", async (ev) => {
 
 document.addEventListener("change", async (ev) => {
   const t = ev.target;
+  if (t.name === "echeance" && t.form?.dataset.form === "fiche") {
+    t.form.querySelectorAll("[data-date]").forEach((b) => b.classList.toggle("actif", b.dataset.date === t.value));
+    $("#echeance-lue").textContent = t.value ? quand(t.value) : "aucune";
+  }
   if (t.dataset.action === "historique") { S.historique = t.checked; S.choisi = null; S.liens = []; await charger(); }
   if (t.dataset.garder) capture.choix[+t.dataset.garder].garder = t.checked;
   if (t.dataset.doublon) capture.choix[+t.dataset.doublon].doublon = t.value;
